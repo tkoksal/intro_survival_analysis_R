@@ -1,0 +1,83 @@
+---
+title: "Introduction to Survival Analysis in R"
+output:
+  html_notebook:
+    toc: true
+    toc_depth: 3      # optional: how many heading levels to include
+    toc_float: true   # optional: makes the TOC float as you scroll
+---
+
+```{r}
+library(survival)
+```
+
+```{r}
+aml
+```
+
+# Kaplan-Meier Estimates
+
+```{r}
+# ~ 1 indicate KM survival function estimate for whole sample
+KM <- survfit(Surv(time, status) ~ 1, data = aml)
+```
+
+```{r}
+KM
+```
+
+```{r}
+library(broom)
+# save KM survival function as tibble (modern data.frame)
+KM_tab <- tidy(KM)
+KM_tab
+```
+
+```{r}
+plot(KM, ylab = "survival probability", xlab = "months")
+```
+
+# Stratified Kaplan-Meier estimates
+
+```{r}
+# stratified by x variable
+
+KM_x <- survfit(Surv(time, status) ~ x, data = aml)
+```
+
+```{r}
+# median survival by strata
+KM_x
+```
+
+```{r}
+tidy(KM_x)
+```
+
+```{r}
+# if there are 2 or more survival plots, then confidence intervals are not shown, you have to specifically ask for them using conf.int=T 
+plot(KM_x, ylab="survival probability", xlab = "months", conf.int = T, col=c("red", "blue"))
+```
+
+```{r}
+library(survminer)
+ggsurvplot(KM_x, conf.int=T)
+```
+
+```{r fig.width=8, fig.height=6}
+ggsurvplot(KM_x, conf.int = T, risk.table = T)
+```
+
+# Comparing suvival functions with `survdiff()`
+
+```{r}
+# Log-rank test, default is rho=0
+survdiff(Surv(time, status) ~ x, data = aml)
+```
+
+```{r}
+# rho=1 specifies Peto & Peto modification of Gehan-Wilcoxon, 
+# more weight put on earlier time points
+
+survdiff(Surv(time, status) ~ x, data = aml, rho = 1)
+```

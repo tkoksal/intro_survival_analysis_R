@@ -7,6 +7,14 @@ output:
     toc_float: true   # optional: makes the TOC float as you scroll
 ---
 
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  fig.width = 8,   # default width for all chunks
+  fig.height = 6,  # default height for all chunks
+  echo = TRUE      # optional: show code by default
+)
+```
+
 ```{r}
 library(survival)
 ```

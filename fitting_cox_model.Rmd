@@ -1,0 +1,327 @@
+---
+title: "Fitting a Cox Model"
+output:
+  html_notebook:
+    toc: true
+    toc_depth: 3      # optional: how many heading levels to include
+    toc_float: true   # optional: makes the TOC float as you scroll
+---
+
+# Libraries
+
+```{r}
+library(survival)
+library(broom)
+library(survminer)
+library(ggplot2)
+```
+
+# Data
+
+```{r}
+lung
+```
+
+```{r}
+help(lung)
+```
+
+# Fitting a Cox Model
+
+Use `coxph(formula, data=)`
+
+The formula resembles a typcial R regression formula:
+
+`Surv(time, event) ~ x1 + x2 ...` where `x1 + x2 ...` is a list of one or more predictor variables separated by `+`.
+
+```{r}
+# fit a cox model and save results
+lung_cox <- coxph(Surv(time, status) ~ age + sex + wt.loss, data=lung)
+
+# summary of results
+summary(lung_cox)
+```
+
+-   `coef`: log hazard ratio coefficients
+
+    -   generally, we interpret positive coefficients as increasing the log-hazard and lowering survival, and negative coefficients as decreasing the log-hazard and increasing survival
+
+-   `exp(coef)`: hazard ratios (exponentiated coefficients)
+
+    -   $\hat{HR_{age}} = 1.0203$, for each additional year of age at baseline, the hazard increases by $2.03\%$, or by a factor of $1.0203$
+
+    -   $\hat{HR_{sex}} = .5939$, females have $60\%$ the hazard of males, or $40\%$ decrease (Male=1, Female=2).
+
+We can `tidy()` the `coxph()` results and store them in tibble data.frame.
+
+```{r}
+# save summarized results as data.fram
+# exponentiate=T returns hazard ratios
+lung_cox_tab <- tidy(lung_cox, exponentiate=T, conf.int=T)
+```
+
+```{r}
+# display table
+lung_cox_tab
+```
+
+Storing the Cox model results as a data.frame makes it easy to use `ggplot2` to create plots of the hazard ratios and confidence intervals.
+
+```{r}
+library(ggplot2)
+# plot of the hazard ratios and 95% CIs
+ggplot(lung_cox_tab, 
+                aes(y=term, x=estimate, xmin=conf.low, xmax=conf.high)) + 
+  geom_pointrange() + # plots center point (x) and range (smin, xmax)
+  geom_vline(xintercept=1, color="red") + # vertical line at HR=1
+  labs(x="hazard ratio", title="Hazard ratios and 95% CIs") +
+  theme_classic()
+```
+
+-   if the confidence interval for the hazard ratio contains $1$ then it is not considered as statistically significant, which is the case for `wt.loss`.
+
+# Predicting survival after `coxph()` with `survfit()`
+
+The `survfit()` function, when supplied a `coxph` model object, performs all the calculations to predict survival.
+
+If no covariate values are supplied to `survfit()`, then a survival function will be estimated for a subject with mean values on all model covariates.
+
+We can then use `tidy()` to produce a table of the survival function estimated by `survfit()`
+
+```{r}
+# predict survival function for subject with means on all covariates
+surv_at_means <- survfit(lung_cox)
+
+# table of survival function
+tidy(surv_at_means)
+```
+
+## Plot survival curves
+
+```{r}
+# plot of predicted survival for subject at means of covariates
+plot(surv_at_means, xlab = "days", ylab = "survival probability")
+```
+
+## Predicting survival at specific covariate values
+
+Predicting survival for a subject at the mean of all covariates may not make sense, particularly if one or more of the covariates are factors (categorical).
+
+Instead, it is recommended to always supply a data.frame of covariate values at which to predict the survival function to the `newdata=` option of `survfit()`:
+
+First we create the new data set.
+
+```{r}
+# create new data for plotting: 1 row for each sex
+# and mean age and wt.loss for both rows
+plotdata <- data.frame(age=mean(lung$age),
+                       sex=1:2,
+                       wt.loss=mean(lung$wt.loss, na.rm=T))
+```
+
+```{r}
+# Look at new data
+plotdata
+```
+
+```{r}
+# get survival function estimates for each sex
+surv_by_sex <- survfit(lung_cox, newdata = plotdata)
+```
+
+```{r}
+# tidy results
+tidy(surv_by_sex)
+```
+
+```{r}
+# plot survival estimates
+plot(surv_by_sex, xlab="days", ylab="survival probability", conf.int=T, col=c("blue", "red"))
+```
+
+using `ggsurvplot()`
+
+```{r}
+# data= is the same data used in survfit()
+# censor=F removes censoring symbols
+ggsurvplot(surv_by_sex, data=plotdata, censor=F, legend.labs=c("male", "female"))
+```
+
+# Assessing the proportional hazards assumption
+
+As with any statistical model, the plausibility of the model assumptions affects our confidence in the results.
+
+Several methods have been developed to assess the proportional hazards assumption of the Cox model. Here we discuss 2 tools developed by Grambsch and Therneau (1994).
+
+A chi-square test based on Schoenfield residuals is available with `cox.zph()` to test the hypothesis:
+
+$H_0$: covariate effect is constant (proportional) over time.
+
+$H_1$: covariate effect changes over time.
+
+The null hypothesis of proportional hazards is tested for each covariate individually and jointly as well.
+
+```{r}
+cox.zph(lung_cox)
+```
+
+No strong evidence of violation of proportional hazards for any covariate, though some suggestion that sex may violate (don't think so).
+
+Another tool used to assess proportional hazards is a plot of a smoothed curve over the Schoenfeld residuals.
+
+To create this plot, `plot()` the object returned by `cox.zph()`.
+
+These plots depict an estimate of the coefficient (labelled "Beta(t)" in the plot) (y-axis) across time (x-axis). Proportional hazards is indicated by flat line.
+
+```{r}
+plot(cox.zph(lung_cox))
+```
+
+# Dealing with proportional hazards violations
+
+Many strategies have been proposed to account for violation of PH. We discuss 2 here:
+
+-   stratify by the non-PH variable
+
+-   add an interaction of the non-PH variable with time to the model
+
+If the change in the coefficient is not large enough to be clinically meaningful, it can perhaps be ignored as well.
+
+Imagine we are interested in the effect of weight loss (`wt.loss`) on survival, but are also concerned that possible PH violation by sex in our Cox models may bias estimates of the `wt.loss` effect.
+
+We can perform a sensitivity analysis to show how our inferences regarding the `wt.loss` effect change depending on whether we address the PH violation by sex or not.
+
+In the standard Cox model assuming PH for sex, there was not much evidence that `wt.loss` was strongly predictive of survival, and we cannot even be confident about the direction of the effect.
+
+```{r}
+# reprinting original model results
+summary(lung_cox)
+```
+
+# Stratified Cox model
+
+Stratification provides a general approach to control for the effects of a variable, even if if violates PH.
+
+Drawback: we cannot quantify the effect of the stratification variable on survival (i.e. no coefficient will be estimated).
+
+In the stratified Cox model:
+
+-   the Cox model is estimated separately in each stratum
+
+-   the baseline hazard function, $h_0(t)$, is allowed to be different across strata
+
+    -   this can accomodate the non-proportional effects of the stratification variable
+
+-   the parameter estimates are then averaged across strata to generate one final set of estimates
+
+Put the stratification variable inside `strata()` within the `coxph()` model formula
+
+```{r}
+lung_strata_sex <- coxph(Surv(time, status) ~ age + wt.loss + strata(sex), data=lung)
+```
+
+```{r}
+summary(lung_strata_sex)
+```
+
+We see no coefficients for sex, the stratification variable. Although the estimates have changed a bit, our inferences regarding `wt.loss` (and age) are similar to those from the model where we assume PH for sex.
+
+# Modeling time-varying coefficients
+
+The Cox model can be extended to allow the effects of a covariate (coefficients) to change over time, by interacting that covariate with some function of time. However, unlike other regression models, we cannot create this interaction term by simply multiplying the covariate by the time variable (unless the data are in a special structure, see `survSplit()`).
+
+Instead, we strongly recommend the use of the time-transform function, `tt()`, to avoid these easily-made mistakes.
+
+-   Specify the non-PH covariate both by itself and inside of `tt()` in the model formula
+
+-   Define the function `tt()` within `coxph()`
+
+    -   always start with `tt = function(x, t, ...)`
+
+    -   then define the relationship between the covariate `x` and time `t`. For example:
+
+        -   $x\times t$ will allow coefficient to change with time linearly
+
+        -   $x\times log(t)$ allows coefficient to change with log(magnitude) of time
+
+        -   $x\times (t>100)$ allows coefficient to take on 2 different values, one value when $t<=100$ and another value $t>100$.
+
+Below we specify an interaction of sex with time itself, so that the effect of sex is allowed to change linearly with time.
+
+```{r}
+# notice sex and tt(sex) in model formula
+lung_sex_by_time <- coxph(Surv(time, status) ~ age + wt.loss + sex + tt(sex), 
+                          data=lung,
+                          tt=function(x, t, ...) x*t) # linear change in effect of sex
+```
+
+```{r}
+summary(lung_sex_by_time) 
+```
+
+The `coef` estimated for `sex` is the log-hazard-ratio at day $t=0$, $\hat{b}_{sex} = -.942$, corresponding to a hazard ratio of $\hat{HR}_{sex} = exp(\hat{b}_{sex}) = .39$. The `coef` for `tt(sex)` is the chnage in the log-hazard-ratio for each additional day that passes.
+
+These estimates match the graph of the smoothed Schoenfeld for sex. At the beginning of follow-up, the coefficient is close to $-1$, and it increases gradually over time.
+
+```{r}
+plot(cox.zph(lung_cox), var = "sex")
+```
+
+# Time-varying covariates
+
+The Cox PH model easilty accomodates time-varying covariates, but the data should be structured in start-stop time format:
+
+-   each subject can have multiple rows of data
+
+-   2 time variables are required to record the beginning and end of time intervals
+
+-   The status variable records the event status as the end at each interval
+
+    -   for single event data, this can only be the last interval
+
+-   If no time gaps, the start time of an interval will be the stop time of the previous interval
+
+-   The time when a covariate changes value should be recorded as the beginning of a new interval
+
+The `survival` package provides a function `tmerge()` to help get your data in this format. See `vignette(timedep)` for guidance on its usage.
+
+The `jasa1` dataset, which looks at survival for patients on a waiting list for heart transplant, is already set up in this format:
+
+In this data set, `transplant` is a time-varying covariate:
+
+```{r}
+jasa1
+```
+
+The data are ready for `coxph()`.
+
+Use the `Surv(time, time2, event)` specification.
+
+```{r}
+jasa1_cox <- coxph(Surv(start, stop, event) ~ transplant + age + surgery, data=jasa1)
+```
+
+```{r}
+summary(jasa1_cox)
+```
+
+We can follow with the same procedures as before, checking PH assumptions and plotting predicted survival curves.
+
+```{r}
+# check PH assumptions
+cox.zph(jasa1_cox)
+```
+
+```{r}
+# plot predicted survival by transplant group at mean age and surgery=0
+plotdata <- data.frame(transplant=0:1, age=2.48, surgery=0)
+surv_by_transplant <- survfit(jasa1_cox, newdata = plotdata)
+```
+
+```{r}
+ggsurvplot(surv_by_transplant, data = plotdata)
+```
+
+```{r}
+vignette("survival")
+```
